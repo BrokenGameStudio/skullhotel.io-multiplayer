@@ -67,5 +67,18 @@ export default function NetworkBridge() {
 		});
 	}, []);
 
+	// Un joueur qui rejoint une partie déjà en cours demande l'état actuel
+	// du monde (seed) - seul l'hôte y répond, ciblé vers ce joueur
+	// uniquement. (Spécifique à Photon - le relay WebSocket maison gérait
+	// déjà ça côté serveur via son "worldState" mis en cache.)
+	useEffect(() => {
+		return networkManager.on('world_request_received', ({ actorNr }) => {
+			if (useNetwork.getState().isHost) {
+				const seedData = useGame.getState().seedData;
+				networkManager.sendWorldInit(seedData, actorNr);
+			}
+		});
+	}, []);
+
 	return null;
 }

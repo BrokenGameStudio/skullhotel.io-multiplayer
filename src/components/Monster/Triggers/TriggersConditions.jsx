@@ -622,21 +622,33 @@ export default function TriggersConditions({
 	useFrame(({ camera, raycaster, clock }) => {
 		// Cette logique (scares scriptés, cachettes) tourne normalement en
 		// LOCAL sur chaque client - chacun simule sa propre pièce avec sa
-		// vraie caméra/raycaster, comme en solo (le monstre "local" à une
-		// pièce n'est de toute façon visible que par le joueur qui y est).
-		// Seule exception: si l'IA de poursuite active de l'hôte (voir
-		// useMonsterLogic.js) est en train de cibler CE client précisément
-		// (état synchro reçu par le réseau), on laisse le réseau piloter et
-		// on n'interfère pas, sinon cette logique locale repasserait le
-		// monstre à 'hidden' et annulerait l'attaque en cours.
+		// vraie caméra/raycaster, comme en solo. Si DEUX joueurs sont dans
+		// la MÊME pièce en même temps, chacun aurait sa propre simulation
+		// indépendante et le résultat serait incohérent (chacun voit un
+		// monstre différent, mort qui ne correspond à rien). Système de
+		// revendication: le premier qui engage quelque chose dans une pièce
+		// la réserve (roomClaims) - l'autre, s'il est dans la même pièce,
+		// suit son état via le réseau au lieu de simuler le sien.
 		const net = useNetwork.getState();
-		if (net.isMultiplayer && !net.isHost) {
-			// Noms d'états réellement utilisés par l'IA (useMonsterLogic.js):
-			// 'run' (poursuite/attaque), 'hiding' (séquence scriptée en cours).
-			// 'hidden' n'est PAS un état actif, donc pas dans cette liste.
-			const netDrivenChase = ['run', 'hiding'].includes(monsterState);
-			if (netDrivenChase) {
+		if (net.isMultiplayer) {
+			// L'IA de poursuite active de l'hôte (useMonsterLogic.js) peut
+			// cibler ce client sans passer par une revendication de pièce
+			// (elle ne connaît pas ce système). Si c'est le cas, on laisse
+			// le réseau piloter en priorité, sinon la logique locale
+			// croirait qu'ELLE a engagé quelque chose et revendiquerait la
+			// pièce à tort.
+			if (!net.isHost && ['run', 'hiding'].includes(monsterState)) {
 				return;
+			}
+
+			const claimedBy = net.roomClaims[playerPositionRoom];
+			if (claimedBy && claimedBy !== net.localId) {
+				return;
+			}
+			if (!claimedBy && monsterState !== 'hidden') {
+				net.claimRoom(playerPositionRoom);
+			} else if (claimedBy === net.localId && monsterState === 'hidden') {
+				net.releaseRoom(playerPositionRoom);
 			}
 		}
 

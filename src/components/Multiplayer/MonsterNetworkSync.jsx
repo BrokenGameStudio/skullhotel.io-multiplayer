@@ -34,7 +34,17 @@ export default function MonsterNetworkSync({ group }) {
 		const net = useNetwork.getState();
 		if (!net.isMultiplayer || !group.current) return;
 
-		if (net.isHost) {
+		// Autoritaire = l'hôte (poursuite active) OU celui qui a revendiqué
+		// une pièce en ce moment (scare local, voir TriggersConditions.jsx).
+		// Dans les deux cas, il diffuse sa position en continu pour que
+		// l'observateur (l'autre joueur, s'il est dans la même pièce) voie
+		// un mouvement fluide plutôt que des sauts discrets.
+		const iAmClaimant = Object.values(net.roomClaims || {}).includes(
+			net.localId
+		);
+		const isAuthoritative = net.isHost || iAmClaimant;
+
+		if (isAuthoritative) {
 			const now = performance.now();
 			if (now - lastSent.current < 1000 / SEND_RATE_HZ) return;
 			lastSent.current = now;
@@ -47,7 +57,10 @@ export default function MonsterNetworkSync({ group }) {
 				ry: group.current.rotation.y,
 				rz: group.current.rotation.z,
 			});
-		} else if (hasReceived.current && useMonster.getState().positionAuthority === 'network') {
+		} else if (
+			hasReceived.current &&
+			useMonster.getState().positionAuthority === 'network'
+		) {
 			// Interpolation légère pour lisser entre deux paquets réseau
 			const lerpFactor = Math.min(delta * 12, 1);
 			group.current.position.lerp(targetPos.current, lerpFactor);

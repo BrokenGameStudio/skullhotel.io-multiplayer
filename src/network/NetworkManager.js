@@ -89,7 +89,8 @@ class NetworkManager {
 	}
 
 	sendMonsterTransform(transform) {
-		if (!this.isHost) return; // seul l'hôte fait autorité sur le monstre
+		// Le contrôle d'autorité (hôte OU joueur ayant revendiqué une pièce)
+		// se fait côté appelant (MonsterNetworkSync.jsx), pas ici.
 		this._send({ type: 'monster_transform', ...transform });
 	}
 
@@ -99,6 +100,14 @@ class NetworkManager {
 
 	sendPlayerDied() {
 		this._send({ type: 'player_died' });
+	}
+
+	sendClaimRoom(room, claimantId) {
+		this._send({ type: 'claim_room', room, claimantId });
+	}
+
+	sendReleaseRoom(room) {
+		this._send({ type: 'release_room', room });
 	}
 }
 

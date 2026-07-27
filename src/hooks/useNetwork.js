@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import networkManager from '../network/NetworkManager';
+import networkManager from '../network/PhotonNetworkManager';
 
 const useNetwork = create((set, get) => ({
 	isMultiplayer: false,
@@ -8,8 +8,34 @@ const useNetwork = create((set, get) => ({
 	localId: null,
 	remotePlayers: {}, // id -> { x, y, z, ry, room, isRunning, isCrouching, isHidden, name }
 
-	connect: async (ip, port) => {
-		const welcome = await networkManager.connect(ip, port);
+	// Revendication de pièce: quand un joueur déclenche un scare local dans
+	// sa pièce (TriggersConditions.jsx), il la "réserve" pour que l'autre
+	// joueur, s'il est dans la MÊME pièce, ne fasse pas tourner sa propre
+	// simulation en parallèle (ce qui causait la désynchro: chacun voyait
+	// un résultat différent, et le premier qui "gagnait la course"
+	// écrasait l'autre pour tout le monde).
+	roomClaims: {}, // room -> clientId
+	claimRoom: (room) => {
+		const { localId, roomClaims } = get();
+		if (roomClaims[room] === localId) return;
+		set((state) => ({
+			roomClaims: { ...state.roomClaims, [room]: localId },
+		}));
+		networkManager.sendClaimRoom(room, localId);
+	},
+	releaseRoom: (room) => {
+		const { localId, roomClaims } = get();
+		if (roomClaims[room] !== localId) return;
+		set((state) => {
+			const next = { ...state.roomClaims };
+			delete next[room];
+			return { roomClaims: next };
+		});
+		networkManager.sendReleaseRoom(room);
+	},
+
+	connect: async (appId, roomName) => {
+		const welcome = await networkManager.connect(appId, roomName);
 		set({
 			isMultiplayer: true,
 			isConnected: true,
@@ -28,7 +54,11 @@ const useNetwork = create((set, get) => ({
 			set((state) => {
 				const next = { ...state.remotePlayers };
 				delete next[msg.id];
-				return { remotePlayers: next };
+				const nextClaims = { ...state.roomClaims };
+				for (const room in nextClaims) {
+					if (nextClaims[room] === msg.id) delete nextClaims[room];
+				}
+				return { remotePlayers: next, roomClaims: nextClaims };
 			});
 		});
 
@@ -50,6 +80,20 @@ const useNetwork = create((set, get) => ({
 			}));
 		});
 
+		networkManager.on('claim_room', (msg) => {
+			set((state) => ({
+				roomClaims: { ...state.roomClaims, [msg.room]: msg.claimantId },
+			}));
+		});
+
+		networkManager.on('release_room', (msg) => {
+			set((state) => {
+				const next = { ...state.roomClaims };
+				delete next[msg.room];
+				return { roomClaims: next };
+			});
+		});
+
 		networkManager.on('promoted_to_host', () => {
 			set({ isHost: true });
 		});
@@ -61,6 +105,7 @@ const useNetwork = create((set, get) => ({
 				isHost: false,
 				localId: null,
 				remotePlayers: {},
+				roomClaims: {},
 			});
 		});
 	},
@@ -73,6 +118,7 @@ const useNetwork = create((set, get) => ({
 			isHost: false,
 			localId: null,
 			remotePlayers: {},
+			roomClaims: {},
 		});
 	},
 

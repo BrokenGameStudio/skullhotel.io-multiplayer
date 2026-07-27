@@ -3,15 +3,19 @@ import { subscribeWithSelector } from 'zustand/middleware';
 import useNetwork from './useNetwork';
 import networkManager from '../network/NetworkManager';
 
-// Seul l'hôte fait autorité sur le monstre: il broadcast ses propres
-// changements d'état, les clients ne font qu'appliquer ce qu'ils reçoivent
-// (voir NetworkBridge). Sur un client, useMonsterLogic ne tourne pas
-// (gardé côté useMonsterBehavior), donc ces setters n'y sont jamais appelés
-// localement - pas de risque de boucle réseau.
-const broadcastIfHost = (action, args, fromNetwork) => {
+// L'hôte fait autorité pour la poursuite active (useMonsterLogic.js). Pour
+// les scares locaux (TriggersConditions.jsx), c'est celui qui a revendiqué
+// la pièce (roomClaims) qui fait autorité et doit broadcaster - sinon
+// l'autre joueur, s'il est dans la même pièce et en train de suivre au
+// lieu de simuler localement, ne recevrait jamais rien.
+const broadcastIfAuthoritative = (action, args, fromNetwork) => {
 	if (!fromNetwork) {
 		const net = useNetwork.getState();
-		if (net.isMultiplayer && net.isHost) {
+		if (!net.isMultiplayer) return;
+		const iHoldAnyClaim = Object.values(net.roomClaims || {}).includes(
+			net.localId
+		);
+		if (net.isHost || iHoldAnyClaim) {
 			networkManager.sendStoreEvent(action, args);
 		}
 	}
@@ -21,7 +25,7 @@ const useMonsterStore = create(
 	subscribeWithSelector((set) => ({
 		monsterState: 'hidden',
 		setMonsterState: (name, fromNetwork = false) => {
-			broadcastIfHost('setMonsterState', [name], fromNetwork);
+			broadcastIfAuthoritative('setMonsterState', [name], fromNetwork);
 			set(() => ({
 				monsterState: name,
 				positionAuthority: fromNetwork ? 'network' : 'local',
@@ -38,11 +42,13 @@ const useMonsterStore = create(
 		positionAuthority: 'local',
 
 		monsterPosition: [0, 10, 0],
-		setMonsterPosition: (position, fromNetwork = false) =>
+		setMonsterPosition: (position, fromNetwork = false) => {
+			broadcastIfAuthoritative('setMonsterPosition', [position], fromNetwork);
 			set(() => ({
 				monsterPosition: position,
 				positionAuthority: fromNetwork ? 'network' : 'local',
-			})),
+			}));
+		},
 		monsterRotation: [0, 0, 0],
 		setMonsterRotation: (rotation) =>
 			set(() => ({ monsterRotation: rotation })),
@@ -50,7 +56,7 @@ const useMonsterStore = create(
 		// Animation
 		animationName: 'Idle',
 		playAnimation: (name, fromNetwork = false) => {
-			broadcastIfHost('playAnimation', [name], fromNetwork);
+			broadcastIfAuthoritative('playAnimation', [name], fromNetwork);
 			set(() => ({ animationName: name }));
 		},
 		animationSpeed: 1,
@@ -64,7 +70,7 @@ const useMonsterStore = create(
 
 		isAttacking: false,
 		setIsAttacking: (isAttacking, fromNetwork = false) => {
-			broadcastIfHost('setIsAttacking', [isAttacking], fromNetwork);
+			broadcastIfAuthoritative('setIsAttacking', [isAttacking], fromNetwork);
 			set(() => ({ isAttacking }));
 		},
 
